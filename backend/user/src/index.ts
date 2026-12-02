@@ -16,7 +16,9 @@ app.use(express.json())
 app.use("/api/v1", userRoutes)
 
 connectDB();
-connectRabbitMQ();
+connectRabbitMQ().catch((error) => {
+    console.error("RabbitMQ startup connection failed. OTP emails will be unavailable until RabbitMQ is running:", error);
+});
 const redisUrl = process.env.REDIS_URL
 if (!redisUrl) {
     throw new Error('REDIS_URL is not configured')

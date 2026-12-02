@@ -8,6 +8,17 @@ import { User } from "../model/User.js";
 export const loginUser = TryCatch(async (req, res) => {
   const { email } = req.body;
 
+  if (
+    typeof email !== "string" ||
+    !email.trim() ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  ) {
+    res.status(400).json({
+      message: "Please provide a valid email address",
+    });
+    return;
+  }
+
   const rateLimitKey = `otp:ratelimit:${email}`;
   const rateLimit = await redisClient.get(rateLimitKey);
 
@@ -79,13 +90,15 @@ export const verifyUser = TryCatch(async(req, res) => {
 
 
 export const myProfile = TryCatch(async(req: AuthenticatedRequest, res) => {
-  const user = req.user
+  const user = req.user?._id
+    ? await User.findById(req.user._id)
+    : req.user
 
-  res.json(user)
+  res.json(user ?? req.user)
 })
 
 export const updateName = TryCatch(async(req: AuthenticatedRequest, res) => {
-  const {name} = req.body
+  const { name, avatar } = req.body
   const user = await User.findById(req.user?._id)
 
   if(!user){
@@ -94,12 +107,34 @@ export const updateName = TryCatch(async(req: AuthenticatedRequest, res) => {
     })
   }
 
-  user.name = name;
+  const hasName = typeof name === "string" && name.trim().length > 0
+  const hasAvatar = typeof avatar === "string"
+
+  if (!hasName && !hasAvatar) {
+    return res.status(400).json({
+      message: "Provide a valid name or avatar to update"
+    })
+  }
+
+  if (typeof name === "string") {
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      return res.status(400).json({
+        message: "Name cannot be empty"
+      })
+    }
+    user.name = trimmedName
+  }
+
+  if (hasAvatar) {
+    user.avatar = avatar.trim()
+  }
+
   await user.save()
   const token = generateToken(user)
 
   return res.status(200).json({
-    message: "user name updated successfully",
+    message: "profile updated successfully",
     user,
     token
   })

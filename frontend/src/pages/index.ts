@@ -1,0 +1,7 @@
+export { ChatsPage } from './ChatsPage'
+export { ContactsPage } from './ContactsPage'
+export { HomePage } from './HomePage'
+export { LoginPage } from './LoginPage'
+export { NotFoundPage } from './NotFoundPage'
+export { SettingsPage } from './SettingsPage'
+export { VerifyPage } from './VerifyPage'

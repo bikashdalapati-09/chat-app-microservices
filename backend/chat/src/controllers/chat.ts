@@ -1,4 +1,7 @@
 import axios from "axios";
+import mongoose from "mongoose";
+import cloudinary from "../config/cloudinary.js";
+import { io } from "../config/socket.js";
 import TryCatch from "../config/TryCatch.js";
 import type { AuthenticatedRequest } from "../middleware/isAuth.js";
 import { Chat } from "../models/chatModel.js";
@@ -30,6 +33,10 @@ export const createNewChat = TryCatch(
 
     const newChat = await Chat.create({
       users: [userId, otherUserId],
+    });
+
+    io.to(otherUserId.toString()).emit("newChat", {
+      chatId: newChat._id.toString(),
     });
 
     res.status(200).json({
@@ -106,14 +113,14 @@ export const sendMessage = TryCatch(async (req: AuthenticatedRequest, res) => {
   }
 
   if (!chatId) {
-    res.status(401).json({
+    res.status(400).json({
       message: "chat id required",
     });
     return;
   }
 
   if (!text && !imgFile) {
-    res.status(401).json({
+    res.status(400).json({
       message: "either text or img is required ",
     });
     return;
@@ -173,7 +180,7 @@ export const sendMessage = TryCatch(async (req: AuthenticatedRequest, res) => {
   const message = new Messages(messageData);
   const savedMessage = await message.save();
 
-  const latestMessageText = imgFile ? "📷 inage" : text;
+  const latestMessageText = imgFile ? "📷 image" : text;
   await Chat.findByIdAndUpdate(
     chatId,
     {
@@ -187,6 +194,13 @@ export const sendMessage = TryCatch(async (req: AuthenticatedRequest, res) => {
   );
 
   // emit to socket
+  const socketPayload = {
+    message: savedMessage,
+    chatId: chatId.toString(),
+    sender: senderId.toString(),
+  };
+  io.to(otherUserId.toString()).emit("newMessage", socketPayload);
+  io.to(senderId.toString()).emit("newMessage", socketPayload);
 
   res.status(201).json({
     message: savedMessage,
@@ -278,6 +292,13 @@ export const getMessageByChat = TryCatch(
 
       // 10. Socket work
       // Notify the other user about read messages here.
+      if (messagesToMarkSeen.length > 0) {
+        io.to(otherUserId.toString()).emit("messagesSeen", {
+          chatId: chatId.toString(),
+          seenBy: userId.toString(),
+          seenAt: new Date().toISOString(),
+        });
+      }
 
       return res.status(200).json({
         success: true,
@@ -298,4 +319,68 @@ export const getMessageByChat = TryCatch(
       });
     }
   }
+);
+
+export const deleteChat = TryCatch(
+  async (req: AuthenticatedRequest, res) => {
+    const userId = req.user?._id;
+    const chatId = req.params.chatId;
+
+    if (!userId) {
+      return res.status(401).json({
+        message: "Unauthorized",
+      });
+    }
+
+    if (typeof chatId !== "string" || !mongoose.Types.ObjectId.isValid(chatId)) {
+      return res.status(400).json({
+        message: "Valid Chat ID required",
+      });
+    }
+
+    const chat = await Chat.findById(chatId);
+
+    if (!chat) {
+      return res.status(404).json({
+        message: "Chat not found",
+      });
+    }
+
+    const isUserInChat = chat.users.some(
+      (id) => id.toString() === userId.toString(),
+    );
+
+    if (!isUserInChat) {
+      return res.status(403).json({
+        message: "You are not a participant of this chat",
+      });
+    }
+
+    const imageMessages = await Messages.find({
+      chatId,
+      messageType: "image",
+      "image.publicId": { $exists: true, $ne: null },
+    }).select("image.publicId");
+
+    if (imageMessages.length > 0) {
+      await Promise.allSettled(
+        imageMessages
+          .map((msg) => msg.image?.publicId)
+          .filter((publicId): publicId is string => Boolean(publicId))
+          .map((publicId) => cloudinary.uploader.destroy(publicId)),
+      );
+    }
+
+    await Messages.deleteMany({ chatId });
+    await Chat.findByIdAndDelete(chatId);
+
+    chat.users.forEach((participantId) => {
+      io.to(participantId.toString()).emit("chatDeleted", { chatId });
+    });
+
+    return res.status(200).json({
+      message: "Chat deleted successfully",
+      chatId,
+    });
+  },
 );
