@@ -19,7 +19,8 @@ export const loginUser = TryCatch(async (req, res) => {
     return;
   }
 
-  const rateLimitKey = `otp:ratelimit:${email}`;
+  const normalizedEmail = email.trim().toLowerCase();
+  const rateLimitKey = `otp:ratelimit:${normalizedEmail}`;
   const rateLimit = await redisClient.get(rateLimitKey);
 
   if (rateLimit) {
@@ -30,7 +31,7 @@ export const loginUser = TryCatch(async (req, res) => {
   }
 
   const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  const otpKey = `otp:${email}`;
+  const otpKey = `otp:${normalizedEmail}`;
   await redisClient.set(otpKey, otp, {
     EX: 300,
   });
@@ -39,12 +40,23 @@ export const loginUser = TryCatch(async (req, res) => {
   });
 
   const message = {
-    to: email,
+    to: normalizedEmail,
     subject: "Your OTP code",
     body: `Your otp is ${otp}. It is valid for 5 minutes`
 
   }
-  await publishToQueue("send-otp",message)
+
+  try {
+    await publishToQueue("send-otp", message);
+  } catch (error) {
+    await redisClient.del([otpKey, rateLimitKey]);
+    console.error("Failed to publish OTP to RabbitMQ:", error);
+    res.status(503).json({
+      message: "Unable to send OTP right now. Please try again shortly.",
+    });
+    return;
+  }
+
   return res.status(200).json({
     message: "otp sent to your mail"
   })
@@ -54,16 +66,17 @@ export const loginUser = TryCatch(async (req, res) => {
 export const verifyUser = TryCatch(async(req, res) => {
   const {email, otp:enteredOtp} = req.body;
 
-  if(!email || !enteredOtp){
+  if(typeof email !== "string" || !email.trim() || !enteredOtp){
     return res.status(400).json({
       message:"Email and OTP Required"
     })
   }
 
-  const otpKey = `otp:${email}`
+  const normalizedEmail = email.trim().toLowerCase();
+  const otpKey = `otp:${normalizedEmail}`
   const storedOtp = await redisClient.get(otpKey)
 
-  if(!storedOtp || storedOtp !== enteredOtp){
+  if(!storedOtp || storedOtp !== String(enteredOtp).trim()){
     res.status(400).json({
       message: "Invalid or Expired otp"
     })
@@ -72,11 +85,11 @@ export const verifyUser = TryCatch(async(req, res) => {
   
   await redisClient.del(otpKey)
 
-  let user = await User.findOne({email});
+  let user = await User.findOne({email: normalizedEmail});
 
   if(!user){
-    const name = email.slice(0,8);
-    user = await User.create({name, email})
+    const name = normalizedEmail.slice(0,8);
+    user = await User.create({name, email: normalizedEmail})
   }
 
   const token = generateToken(user)
