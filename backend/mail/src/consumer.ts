@@ -172,14 +172,62 @@ function extractOtpCode(body: string, explicitOtp?: string): string | null {
   return match?.[1] ?? null;
 }
 
+const IST_TIME_ZONE = "Asia/Kolkata";
+const IST_TIMEZONE_LABEL = "IST (Asia/Kolkata, UTC+05:30)";
+
+interface GeneratedTimestampInfo {
+  date: string;
+  time: string;
+  timezone: string;
+  formatted: string;
+}
+
+function formatOtpGeneratedTimestamp(generatedAt: Date): GeneratedTimestampInfo {
+  const datePart = new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST_TIME_ZONE,
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(generatedAt);
+
+  const timeParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: IST_TIME_ZONE,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(generatedAt);
+
+  const hour = timeParts.find((part) => part.type === "hour")?.value ?? "";
+  const minute = timeParts.find((part) => part.type === "minute")?.value ?? "";
+  const dayPeriod =
+    timeParts.find((part) => part.type === "dayPeriod")?.value.toUpperCase() ?? "";
+
+  const timeWithoutZone = `${hour}:${minute} ${dayPeriod}`.trim();
+  const timeWithZone = `${timeWithoutZone} IST`;
+
+  return {
+    date: datePart,
+    time: timeWithZone,
+    timezone: IST_TIMEZONE_LABEL,
+    formatted: `${datePart}, ${timeWithZone}`,
+  };
+}
+
 function buildOtpEmailContent(
   body: string,
   explicitOtp?: string,
+  generatedAt: Date = new Date(),
 ): { html: string; text: string } {
   const otpCode = extractOtpCode(body, explicitOtp);
   const displayValue = otpCode ?? body.trim();
   const safeDisplayValue = escapeHtml(displayValue);
   const isNumericOtp = otpCode !== null;
+
+  const generatedTimestamp = formatOtpGeneratedTimestamp(generatedAt);
+  const safeGeneratedFormatted = escapeHtml(generatedTimestamp.formatted);
+  const safeGeneratedDate = escapeHtml(generatedTimestamp.date);
+  const safeGeneratedTime = escapeHtml(generatedTimestamp.time);
+  const safeGeneratedTimezone = escapeHtml(generatedTimestamp.timezone);
 
   const text = [
     "ChatApp",
@@ -193,6 +241,12 @@ function buildOtpEmailContent(
       : displayValue,
     "",
     "This OTP expires in 5 minutes.",
+    "",
+    "Email Generated Details:",
+    `Generated At: ${generatedTimestamp.formatted}`,
+    `Date: ${generatedTimestamp.date}`,
+    `Time: ${generatedTimestamp.time}`,
+    `Timezone: ${generatedTimestamp.timezone}`,
     "",
     "Security Warning: Do not share this OTP with anyone. ChatApp will never ask you for this code.",
     "",
@@ -273,6 +327,38 @@ function buildOtpEmailContent(
                           <div class="otp-value" style="${codeFontStyle}">
                             ${safeDisplayValue}
                           </div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+
+                <!-- Generated Timestamp Details -->
+                <tr>
+                  <td style="padding-bottom: 20px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;">
+                      <tr>
+                        <td style="padding: 14px 16px;">
+                          <div style="margin: 0 0 6px 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b;">
+                            Email Generated Details
+                          </div>
+                          <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; line-height: 1.5; color: #0f172a;">
+                            ${safeGeneratedFormatted}
+                          </p>
+                          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size: 13px; line-height: 1.55; color: #475569;">
+                            <tr>
+                              <td style="padding: 2px 0; width: 92px; font-weight: 600; color: #334155;">Date:</td>
+                              <td style="padding: 2px 0;">${safeGeneratedDate}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding: 2px 0; width: 92px; font-weight: 600; color: #334155;">Time:</td>
+                              <td style="padding: 2px 0;">${safeGeneratedTime}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding: 2px 0; width: 92px; font-weight: 600; color: #334155;">Timezone:</td>
+                              <td style="padding: 2px 0;">${safeGeneratedTimezone}</td>
+                            </tr>
+                          </table>
                         </td>
                       </tr>
                     </table>
