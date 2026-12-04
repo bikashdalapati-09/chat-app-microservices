@@ -1,9 +1,21 @@
+import crypto from "node:crypto";
 import { generateToken } from "../config/generateToken.js";
 import { publishToQueue } from "../config/rabitmq.js";
 import TryCatch from "../config/TryCatch.js";
 import { redisClient } from "../index.js";
 import type { AuthenticatedRequest } from "../middleware/isAuth.js";
 import { User } from "../model/User.js";
+
+const OTP_TTL_SECONDS = 300;
+const OTP_RATE_LIMIT_SECONDS = 60;
+const OTP_QUEUE_NAME = "send-otp";
+
+function maskEmail(email: string): string {
+  const [localPart, domain] = email.split("@");
+  if (!localPart || !domain) return "***";
+  const prefix = localPart.slice(0, 2);
+  return `${prefix}***@${domain}`;
+}
 
 export const loginUser = TryCatch(async (req, res) => {
   const { email } = req.body;
@@ -20,10 +32,14 @@ export const loginUser = TryCatch(async (req, res) => {
   }
 
   const normalizedEmail = email.trim().toLowerCase();
+  const maskedEmail = maskEmail(normalizedEmail);
+  console.log(`[OTP] Request received for ${maskedEmail}`);
+
   const rateLimitKey = `otp:ratelimit:${normalizedEmail}`;
   const rateLimit = await redisClient.get(rateLimitKey);
 
   if (rateLimit) {
+    console.warn(`[OTP] Rate limit active for ${maskedEmail}`);
     res.status(429).json({
       message: "Too many request, please wait before requesting new otp !!",
     });
@@ -31,26 +47,44 @@ export const loginUser = TryCatch(async (req, res) => {
   }
 
   const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const jobId = crypto.randomUUID();
+  const createdAt = Date.now();
+  const expiresAt = createdAt + OTP_TTL_SECONDS * 1000;
+  console.log(`[OTP] Generated OTP jobId=${jobId} for ${maskedEmail}`);
+
   const otpKey = `otp:${normalizedEmail}`;
   await redisClient.set(otpKey, otp, {
-    EX: 300,
+    EX: OTP_TTL_SECONDS,
   });
   await redisClient.set(rateLimitKey, "true", {
-    EX: 60,
+    EX: OTP_RATE_LIMIT_SECONDS,
   });
+  console.log(
+    `[OTP] Stored OTP in Redis (jobId=${jobId}, ttl=${OTP_TTL_SECONDS}s, target=${maskedEmail})`,
+  );
 
   const message = {
+    jobId,
     to: normalizedEmail,
     subject: "Your OTP code",
-    body: `Your otp is ${otp}. It is valid for 5 minutes`
-
-  }
+    body: `Your otp is ${otp}. It is valid for 5 minutes`,
+    createdAt,
+    expiresAt,
+  };
 
   try {
-    await publishToQueue("send-otp", message);
+    await publishToQueue(OTP_QUEUE_NAME, message);
+    console.log(
+      `[OTP] Email job published and confirmed (queue=${OTP_QUEUE_NAME}, jobId=${jobId}, target=${maskedEmail})`,
+    );
   } catch (error) {
-    await redisClient.del([otpKey, rateLimitKey]);
-    console.error("Failed to publish OTP to RabbitMQ:", error);
+    await redisClient.del([otpKey, rateLimitKey]).catch((redisErr) => {
+      console.error(`[OTP] Failed to roll back Redis keys for jobId=${jobId}:`, redisErr);
+    });
+    console.error(
+      `[OTP] Failed to publish email job to RabbitMQ (queue=${OTP_QUEUE_NAME}, jobId=${jobId}, target=${maskedEmail}):`,
+      error,
+    );
     res.status(503).json({
       message: "Unable to send OTP right now. Please try again shortly.",
     });

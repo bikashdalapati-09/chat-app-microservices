@@ -4,7 +4,7 @@ import connectDB from './config/db.js';
 dotenv.config()
 import {createClient} from 'redis'
 import userRoutes from './routes/userRouter.js'
-import { connectRabbitMQ } from './config/rabitmq.js';
+import { closeRabbitMQ, connectRabbitMQ, isRabbitMQConnected } from './config/rabitmq.js';
 import cors from 'cors'
 
 
@@ -28,10 +28,46 @@ export const redisClient = createClient({
     url: redisUrl,
 })
 
+redisClient.on("error", (err) => {
+    console.error("[Redis] Client error:", err);
+});
+
+redisClient.on("reconnecting", () => {
+    console.warn("[Redis] Reconnecting...");
+});
+
+redisClient.on("ready", () => {
+    console.log("[Redis] Client ready");
+});
+
 redisClient.connect().then(() => console.log("connected to redis")).catch(console.error)
+
+app.get("/health", (_req, res) => {
+    res.status(200).json({
+        status: "ok",
+        service: "user",
+        redisReady: redisClient.isReady,
+        rabbitmqConnected: isRabbitMQConnected(),
+        uptimeSeconds: Math.floor(process.uptime()),
+    });
+});
 
 const port = process.env.PORT || 3001
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
     console.log(`server is running on port ${port}`)
 })
+
+const shutdown = async (signal: string) => {
+    console.log(`[User Service] Received ${signal}, shutting down gracefully...`);
+    await closeRabbitMQ();
+    await redisClient.quit().catch(() => undefined);
+    server.close(() => process.exit(0));
+};
+
+process.on("SIGINT", () => {
+    void shutdown("SIGINT");
+});
+process.on("SIGTERM", () => {
+    void shutdown("SIGTERM");
+});
