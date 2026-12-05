@@ -1,4 +1,5 @@
 import axios, { type AxiosInstance } from 'axios'
+import { useAuthStore } from '@/store/useAuthStore'
 import { getStoredToken } from '@/utils'
 
 /**
@@ -8,7 +9,7 @@ import { getStoredToken } from '@/utils'
 export function createApiClient(baseURL: string): AxiosInstance {
   const client = axios.create({
     baseURL,
-    timeout: 15_000,
+    timeout: 30_000,
     headers: {
       'Content-Type': 'application/json',
     },
@@ -19,7 +20,7 @@ export function createApiClient(baseURL: string): AxiosInstance {
       if (config.data instanceof FormData) {
         delete config.headers['Content-Type']
       }
-      const token = getStoredToken()
+      const token = useAuthStore.getState().token ?? getStoredToken()
       if (token) {
         config.headers.Authorization = `Bearer ${token}`
       }

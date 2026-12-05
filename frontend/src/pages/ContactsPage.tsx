@@ -1,14 +1,9 @@
 import { Users } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ContactCard, ContactsSidebar } from '@/components/contacts'
 import { useAppLayout, useAuth, useChat, useContacts, useSocket } from '@/hooks'
-import {
-  createOrOpenChat,
-  fetchAllUsers,
-  getAuthErrorMessage,
-  getChatErrorMessage,
-} from '@/services'
+import { createOrOpenChat, getChatErrorMessage } from '@/services'
 import { toast } from '@/store'
 import type { ContactProfile } from '@/types'
 
@@ -18,18 +13,18 @@ import type { ContactProfile } from '@/types'
 export function ContactsPage() {
   const navigate = useNavigate()
   const { setHideMobileNav } = useAppLayout()
-  const { user: currentUser } = useAuth()
+  const { user: currentUser, token, isAuthenticated, isHydrating } = useAuth()
   const { setActiveChatId } = useChat()
   const { onlineUserIds } = useSocket()
   const {
     contacts,
     selectedContactId,
     isLoading,
+    hasFetched,
+    loadedForUserId,
     error,
-    setContacts,
+    fetchContacts,
     setSelectedContactId,
-    setLoading,
-    setError,
     togglePinContact,
     toggleMuteContact,
     toggleBlockContact,
@@ -39,69 +34,45 @@ export function ContactsPage() {
   const [isMobileDetailOpen, setIsMobileDetailOpen] = useState(false)
   const [isStartingChat, setIsStartingChat] = useState(false)
   const [startChatError, setStartChatError] = useState<string | null>(null)
-
-  const loadContacts = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const users = await fetchAllUsers()
-      const mapped: ContactProfile[] = users
-        .filter((item) => {
-          if (currentUser?._id && item._id === currentUser._id) return false
-          if (
-            !currentUser?._id &&
-            currentUser?.email &&
-            item.email === currentUser.email
-          ) {
-            return false
-          }
-          return true
-        })
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((item) => ({
-          id: item._id,
-          name: item.name,
-          email: item.email,
-          avatar: item.avatar || undefined,
-          createdAt: item.createdAt,
-        }))
-
-      setContacts(mapped)
-
-      const hasValidSelection =
-        Boolean(selectedContactId) &&
-        mapped.some((contact) => contact.id === selectedContactId)
-
-      if (!hasValidSelection) {
-        setSelectedContactId(mapped[0]?.id ?? null)
-      }
-    } catch (err) {
-      setError(getAuthErrorMessage(err, 'Failed to load contacts.'))
-    } finally {
-      setLoading(false)
-    }
-  }, [
-    currentUser,
-    selectedContactId,
-    setContacts,
-    setError,
-    setLoading,
-    setSelectedContactId,
-  ])
+  const hadErrorOnMountRef = useRef(Boolean(error && contacts.length === 0))
 
   useEffect(() => {
-    let cancelled = false
-    void Promise.resolve().then(() => {
-      if (!cancelled) {
-        void loadContacts()
-      }
-    })
-    return () => {
-      cancelled = true
+    if (!isAuthenticated || isHydrating || !token) {
+      return
     }
-    // Load registered users once when ContactsPage mounts
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+
+    const targetUserId = currentUser?._id ?? '__unhydrated__'
+    const needsInitialFetch = !hasFetched || loadedForUserId !== targetUserId
+
+    if (needsInitialFetch && !error && !isLoading) {
+      void fetchContacts({
+        currentUser,
+        force: !currentUser?._id,
+      })
+      return
+    }
+
+    if (
+      hadErrorOnMountRef.current &&
+      error &&
+      contacts.length === 0 &&
+      !isLoading
+    ) {
+      hadErrorOnMountRef.current = false
+      void fetchContacts({ currentUser, force: true })
+    }
+  }, [
+    contacts.length,
+    currentUser,
+    error,
+    fetchContacts,
+    hasFetched,
+    isAuthenticated,
+    isHydrating,
+    isLoading,
+    loadedForUserId,
+    token,
+  ])
 
   // Hide mobile bottom tab bar while viewing a full-screen contact card on <768px
   useEffect(() => {
@@ -169,7 +140,7 @@ export function ContactsPage() {
         isMobileDetailOpen={isMobileDetailOpen}
         isLoading={isLoading}
         error={error}
-        onRetry={() => void loadContacts()}
+        onRetry={() => void fetchContacts({ currentUser, force: true })}
         onSearchChange={setSearchQuery}
         onSelectContact={handleSelectContact}
       />

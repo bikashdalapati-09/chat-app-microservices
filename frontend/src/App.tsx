@@ -1,10 +1,10 @@
 import axios from 'axios'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { ProtectedRoute, PublicOnlyRoute } from '@/components/auth'
 import { ToastContainer } from '@/components/common'
 import { AppLayout } from '@/components/layout'
-import { useAuth } from '@/hooks'
+import { useAuth, useContacts } from '@/hooks'
 import {
   ChatsPage,
   ContactsPage,
@@ -20,7 +20,17 @@ import {
 } from '@/services'
 
 export function App() {
-  const { token, user, setUser, setHydrating, logout } = useAuth()
+  const {
+    token,
+    user,
+    isAuthenticated,
+    isHydrating,
+    setUser,
+    setHydrating,
+    logout,
+  } = useAuth()
+  const { fetchContacts, resetContactsState } = useContacts()
+  const attemptedContactsUserIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!token) {
@@ -56,6 +66,32 @@ export function App() {
       isMounted = false
     }
   }, [token, user, setUser, setHydrating, logout])
+
+  useEffect(() => {
+    if (!isAuthenticated || !token) {
+      attemptedContactsUserIdRef.current = null
+      resetContactsState()
+      return
+    }
+
+    if (isHydrating || !user?._id) {
+      return
+    }
+
+    if (attemptedContactsUserIdRef.current === user._id) {
+      return
+    }
+
+    attemptedContactsUserIdRef.current = user._id
+    void fetchContacts({ currentUser: user })
+  }, [
+    fetchContacts,
+    isAuthenticated,
+    isHydrating,
+    resetContactsState,
+    token,
+    user,
+  ])
 
   useEffect(() => {
     if (token && user?._id) {

@@ -68,8 +68,14 @@ export async function fetchCurrentUser(): Promise<User> {
  * Retrieves all registered users from GET /api/v1/user/all.
  */
 export async function fetchAllUsers(): Promise<User[]> {
-  const { data } = await userApi.get<User[]>('/user/all')
-  return data
+  const { data } = await userApi.get<User[] | { users?: User[] }>('/user/all')
+  if (Array.isArray(data)) {
+    return data
+  }
+  if (data && Array.isArray(data.users)) {
+    return data.users
+  }
+  return []
 }
 
 /**
